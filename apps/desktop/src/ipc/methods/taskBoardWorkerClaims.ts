@@ -38,7 +38,12 @@ export function parseTaskBoardClaim(contents: string): TaskBoardClaim | null {
   const header = contents.slice(0, end);
   const read = (key: string) => {
     const line = header.split(/\r?\n/).find((row) => row.startsWith(`${key}:`));
-    return (line?.slice(key.length + 1).trim().replace(/^['"]|['"]$/g, "") ?? "");
+    return (
+      line
+        ?.slice(key.length + 1)
+        .trim()
+        .replace(/^['"]|['"]$/g, "") ?? ""
+    );
   };
   const claimedBy = read("claimed_by");
   const taskId = read("id");
@@ -48,9 +53,14 @@ export function parseTaskBoardClaim(contents: string): TaskBoardClaim | null {
   const liveBlock = header.match(/^live:\s*\r?\n((?:[ \t]+[^\r\n]*(?:\r?\n|$))*)/m)?.[1] ?? "";
   const liveState = liveBlock.match(/^\s+state:\s*(ready|in_session)\s*$/m)?.[1] ?? null;
   const withMe = /^\s+with_me:\s*true\s*$/m.test(liveBlock);
-  const laterUntil = liveBlock.match(/^\s+later_until:\s*(\S+)\s*$/m)?.[1]?.replace(/^["\u0027]|["\u0027]$/g, "");
+  const laterUntil = liveBlock
+    .match(/^\s+later_until:\s*(\S+)\s*$/m)?.[1]
+    ?.replace(/^["\u0027]|["\u0027]$/g, "");
   const title = read("title");
-  const brief = liveBlock.match(/^\s+brief:\s*(.*)$/m)?.[1]?.trim().replace(/^['"]|['"]$/g, "");
+  const brief = liveBlock
+    .match(/^\s+brief:\s*(.*)$/m)?.[1]
+    ?.trim()
+    .replace(/^['"]|['"]$/g, "");
   const estimated = Number(liveBlock.match(/^\s+est_minutes:\s*(\d+)\s*$/m)?.[1]);
   const readyAt = liveBlock.match(/^\s+ready_at:\s*(\S+)\s*$/m)?.[1];
   return {
@@ -75,11 +85,12 @@ export async function readTaskBoardClaims(
 ): Promise<TaskBoardClaim[]> {
   // The registered TaskBoard catalog contains boards outside the Obsidian
   // vault as well. A manually supplied vault (unit fixtures) stays isolated.
-  const boards = vault === DEFAULT_VAULT
-    ? await boardRoots(vault)
-    : (await NodeFS.readdir(vault, { withFileTypes: true }))
-      .filter((project) => project.isDirectory() && !project.name.startsWith("."))
-      .map((project) => NodePath.join(vault, project.name, "Tasks"));
+  const boards =
+    vault === DEFAULT_VAULT
+      ? await boardRoots(vault)
+      : (await NodeFS.readdir(vault, { withFileTypes: true }))
+          .filter((project) => project.isDirectory() && !project.name.startsWith("."))
+          .map((project) => NodePath.join(vault, project.name, "Tasks"));
   const claims: TaskBoardClaim[] = [];
   for (const board of boards) {
     const projectName = NodePath.basename(NodePath.dirname(board));
@@ -97,30 +108,44 @@ export async function readTaskBoardClaims(
       if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
       const file = NodePath.join(active, entry.name);
       const info = await NodeFS.stat(file);
-      // An unreadable/oversized task could hide a worker association; don't
-      // infer "unassigned" from a silently skipped card.
-      if (info.size > 128 * 1024) throw new Error(`Oversized TaskBoard card: ${file}`);
-      const contents = await NodeFS.readFile(file, "utf8");
+      // Claims use only bounded frontmatter, not potentially large AI Notes.
+      // A malformed or unreadable header still fails closed.
+      const handle = await NodeFS.open(file, "r");
+      let contents: string;
+      try {
+        const buffer = Buffer.alloc(32 * 1024);
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+        contents = buffer.subarray(0, bytesRead).toString("utf8");
+      } finally {
+        await handle.close();
+      }
       const claim = parseTaskBoardClaim(contents);
       if (!claim) throw new Error(`Unparseable TaskBoard frontmatter: ${file}`);
       claim.boardRoot = board;
       claim.project = projectName;
       projectClaims.push(claim);
       const header = contents.split(/\r?\n---(?:\r?\n|$)/, 2)[0] ?? "";
-      const pendingAttention = /^attention:\s*$/m.test(header) &&
-        /^\s*-\s*(?:question|needs-user)\s*$/m.test(header);
+      const pendingAttention =
+        /^attention:\s*$/m.test(header) && /^\s*-\s*(?:question|needs-user)\s*$/m.test(header);
       const answer = header.match(/^  answer:\s*(.*)$/m)?.[1]?.trim();
       const unanswered = !answer || answer === "null" || answer === "~";
       const hasQuestion = /^question:\s*$/m.test(header) && /^  prompt:\s*\S/m.test(header);
-      const awaitingHuman = pendingAttention && hasQuestion && unanswered &&
+      const awaitingHuman =
+        pendingAttention &&
+        hasQuestion &&
+        unanswered &&
         !/^column:\s*(?:draft|done)\s*$/m.test(header);
       // A question on the worker's own claimed task is a handoff; use the
       // read file mtime as a conservative clock when no request timestamp exists.
       if (awaitingHuman) claim.handoffAt = info.mtimeMs;
       // Separate For User cards only affect explicit related_to task IDs.
-      if (awaitingHuman && (/^kind:\s*for_user\s*$/m.test(header) ||
-          /^\s*-\s*needs-user\s*$/m.test(header))) {
-        const matches = header.match(/^related_to:\s*\r?\n((?:\s*-\s*[A-Z][A-Z0-9]*-\d+\s*\r?\n?)*)/m);
+      if (
+        awaitingHuman &&
+        (/^kind:\s*for_user\s*$/m.test(header) || /^\s*-\s*needs-user\s*$/m.test(header))
+      ) {
+        const matches = header.match(
+          /^related_to:\s*\r?\n((?:\s*-\s*[A-Z][A-Z0-9]*-\d+\s*\r?\n?)*)/m,
+        );
         for (const id of matches?.[1]?.match(/[A-Z][A-Z0-9]*-\d+/g) ?? [])
           relatedForUser.set(id, Math.max(relatedForUser.get(id) ?? 0, info.mtimeMs));
       }
@@ -129,12 +154,16 @@ export async function readTaskBoardClaims(
       const manifestPath = NodePath.join(board, "Reviews", claim.taskId, "manifest.json");
       try {
         const manifest = JSON.parse(await NodeFS.readFile(manifestPath, "utf8")) as {
-          task_id?: string; status?: string; rounds?: Array<{ requested_at?: string }>;
+          task_id?: string;
+          status?: string;
+          rounds?: Array<{ requested_at?: string }>;
         };
-        if (manifest.task_id !== claim.taskId) throw new Error("Review identity mismatch: " + manifestPath);
+        if (manifest.task_id !== claim.taskId)
+          throw new Error("Review identity mismatch: " + manifestPath);
         if (manifest.status === "open") {
           const requested = Date.parse(manifest.rounds?.at(-1)?.requested_at ?? "");
-          if (!Number.isFinite(requested)) throw new Error("Invalid review timestamp: " + manifestPath);
+          if (!Number.isFinite(requested))
+            throw new Error("Invalid review timestamp: " + manifestPath);
           claim.handoffAt = requested;
         }
       } catch (error) {

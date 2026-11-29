@@ -1445,15 +1445,27 @@ export function ChatGPTBrowserSidebarEntry({
     const report = window.desktopBridge?.caffyControl;
     if (!report) return;
     let disposed = false;
-    let busy = false;
+    let snapshotBusy = false;
+    let capacityBusy = false;
     const send = async () => {
-      if (disposed || busy || !environmentId) return;
+      if (disposed || snapshotBusy || !environmentId) return;
       // Unloaded and reconnecting guests may have no local activity hook yet.
       // Still publish every known green ID; T3's canonical roster contributes
       // independent working observations and admission fails closed if missing.
-      busy = true;
+      snapshotBusy = true;
       try {
         await report({ action: "working_snapshot", workingSessionIds, workingReporterId });
+      } catch {
+        // Retry the next heartbeat.
+      } finally {
+        snapshotBusy = false;
+      }
+    };
+    // Capacity reads may wait for native inventory; never stall the heartbeat.
+    const readCapacity = async () => {
+      if (disposed || capacityBusy || !environmentId) return;
+      capacityBusy = true;
+      try {
         const answer = await report({ action: "capacity" });
         if (disposed) return;
         if (
@@ -1476,13 +1488,15 @@ export function ChatGPTBrowserSidebarEntry({
         // Do not show a misleading zero if the canonical counter is unavailable.
         if (!disposed) setSharedCapacity(null);
       } finally {
-        busy = false;
+        capacityBusy = false;
       }
     };
-    void send();
-    const timer = window.setInterval(() => {
+    const tick = () => {
       void send();
-    }, 2_000);
+      void readCapacity();
+    };
+    tick();
+    const timer = window.setInterval(tick, 2_000);
     return () => {
       disposed = true;
       window.clearInterval(timer);

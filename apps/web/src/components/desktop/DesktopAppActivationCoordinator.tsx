@@ -3514,14 +3514,15 @@ export function DesktopAppActivationCoordinator() {
       };
       // Read-only inspection must not wait behind a slow close or guest send.
       if (
-        request.type === "chatgpt.sessions" &&
-        (request.action === "list" ||
-          request.action === "close_status" ||
-          request.action === "bootstrap_title" ||
-          request.action === "bootstrap_discover" ||
-          request.action === "bootstrap_status" ||
-          request.action === "request_attention" ||
-          request.action === "attention_status")
+        (request.type === "t3.threads" && request.action === "list") ||
+        (request.type === "chatgpt.sessions" &&
+          (request.action === "list" ||
+            request.action === "close_status" ||
+            request.action === "bootstrap_title" ||
+            request.action === "bootstrap_discover" ||
+            request.action === "bootstrap_status" ||
+            request.action === "request_attention" ||
+            request.action === "attention_status"))
       ) {
         void run().catch(() => undefined);
         return;
