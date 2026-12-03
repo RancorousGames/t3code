@@ -11,7 +11,7 @@ export type SaveState =
   | { kind: "error"; message: string };
 
 export interface MoriActions {
-  updateProject: (update: (current: MoriProject) => MoriProject) => void;
+  updateProject: (update: (current: MoriProject) => MoriProject, requireJournal?: boolean) => void;
   updateRow: (id: string, update: (row: MoriRow) => MoriRow) => void;
   renameProject: (name: string) => void;
   setContext: (field: "global" | "project", text: string) => void;
@@ -25,7 +25,11 @@ export interface MoriActions {
 }
 
 const slugId = (name: string) =>
-  name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "") || "CHAR";
+  name
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_|_$/g, "") || "CHAR";
 
 const AUTOSAVE_DELAY_MS = 400;
 const RETRY_DELAY_MS = 5000;
@@ -37,57 +41,71 @@ const RETRY_DELAY_MS = 5000;
 export function useProjectStore() {
   const [project, setProject] = useState<MoriProject | null>(null);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
-  // Projects handed in by load() are already on disk and must not be queued again.
-  const loadedRef = useRef<MoriProject | null>(null);
+  const currentRef = useRef<MoriProject | null>(null);
   const queue = useRef(new Map<string, MoriProject>());
   const timer = useRef<number | undefined>(undefined);
+  const flushing = useRef(false);
   const editGeneration = useRef(0);
   const activeProjectId = useRef<string | null>(null);
   const saveFailures = useRef(new Map<string, string>());
 
   const flush = useCallback(async () => {
     window.clearTimeout(timer.current);
+    if (flushing.current || !queue.current.size) return;
+    flushing.current = true;
     const batch = [...queue.current.values()];
     const generationAtFlush = editGeneration.current;
     queue.current.clear();
-    if (!batch.length) return;
-    if (batch.some(next => next.id === activeProjectId.current)) setSave({ kind: "saving" });
-    for (const next of batch) {
-      try {
-        await saveProject(next);
-        clearPendingEdits(next.id, next.lastModified);
-        saveFailures.current.delete(next.id);
-      } catch (cause) {
-        // Keep the edit queued unless a newer version of the same project is already waiting.
-        if (!queue.current.has(next.id)) queue.current.set(next.id, next);
-        const message = cause instanceof Error ? cause.message : "Unknown storage error.";
-        saveFailures.current.set(next.id, message);
-        if (next.id === activeProjectId.current) setSave({ kind: "error", message });
-        timer.current = window.setTimeout(() => void flush(), RETRY_DELAY_MS);
-        return;
+    let failed = false;
+    if (batch.some((next) => next.id === activeProjectId.current)) setSave({ kind: "saving" });
+    try {
+      for (const next of batch) {
+        try {
+          await saveProject(next);
+          clearPendingEdits(next.id, next.lastModified);
+          saveFailures.current.delete(next.id);
+        } catch (cause) {
+          failed = true;
+          // Never put an older snapshot over edits queued during the write.
+          if (!queue.current.has(next.id)) queue.current.set(next.id, next);
+          const message = cause instanceof Error ? cause.message : "Unknown storage error.";
+          saveFailures.current.set(next.id, message);
+          if (next.id === activeProjectId.current) setSave({ kind: "error", message });
+        }
       }
-    }
-    // Completion of a background save for a previously open project must not
-    // change the status displayed for the project the user is editing now.
-    if (batch.some(next => next.id === activeProjectId.current)) {
-      if (queue.current.size === 0 && generationAtFlush === editGeneration.current) {
-        setSave({ kind: "saved", at: Date.now() });
-      } else {
-        setSave({ kind: "saving" });
+      if (
+        batch.some((next) => next.id === activeProjectId.current) &&
+        !saveFailures.current.has(activeProjectId.current!)
+      ) {
+        if (queue.current.size === 0 && generationAtFlush === editGeneration.current) {
+          setSave({ kind: "saved", at: Date.now() });
+        } else {
+          setSave({ kind: "saving" });
+        }
       }
+    } finally {
+      flushing.current = false;
+      window.clearTimeout(timer.current);
+      if (queue.current.size)
+        timer.current = window.setTimeout(
+          () => void flush(),
+          failed ? RETRY_DELAY_MS : AUTOSAVE_DELAY_MS,
+        );
     }
   }, []);
 
-  useEffect(() => {
-    if (!project || project === loadedRef.current) return;
-    queue.current.set(project.id, project);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void flush(), AUTOSAVE_DELAY_MS);
-  }, [project, flush]);
+  const enqueue = useCallback(
+    (next: MoriProject) => {
+      queue.current.set(next.id, next);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => void flush(), AUTOSAVE_DELAY_MS);
+    },
+    [flush],
+  );
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (queue.current.size || save.kind === "saving") event.preventDefault();
+      if (queue.current.size || flushing.current || save.kind === "saving") event.preventDefault();
     };
     const hide = () => void flush();
     window.addEventListener("beforeunload", warn);
@@ -100,7 +118,7 @@ export function useProjectStore() {
 
   /** Shows a project that is already saved, without writing it again. */
   const load = useCallback((next: MoriProject) => {
-    loadedRef.current = next;
+    currentRef.current = next;
     activeProjectId.current = next.id;
     setProject(next);
     const failure = saveFailures.current.get(next.id);
@@ -108,16 +126,20 @@ export function useProjectStore() {
   }, []);
 
   /** A crash journal is newer than disk: queue it for autosave immediately. */
-  const restoreUnsaved = useCallback((next: MoriProject) => {
-    loadedRef.current = null;
-    activeProjectId.current = next.id;
-    setProject(next);
-    setSave({ kind: "saving" });
-  }, []);
+  const restoreUnsaved = useCallback(
+    (next: MoriProject) => {
+      currentRef.current = next;
+      activeProjectId.current = next.id;
+      setProject(next);
+      enqueue(next);
+      setSave({ kind: "saving" });
+    },
+    [enqueue],
+  );
 
   /** Closes the open project, for example after it was deleted. */
   const unload = useCallback(() => {
-    loadedRef.current = null;
+    currentRef.current = null;
     activeProjectId.current = null;
     setProject(null);
     setSave({ kind: "idle" });
@@ -130,49 +152,86 @@ export function useProjectStore() {
   }, []);
 
   const actions = useMemo<MoriActions>(() => {
-    const change = (update: (current: MoriProject) => MoriProject, rowId?: string) => {
+    const change = (
+      update: (current: MoriProject) => MoriProject,
+      rowId?: string,
+      requireJournal = false,
+    ) => {
+      const current = currentRef.current;
+      if (!current) {
+        if (requireJournal) throw Error("No open project.");
+        return;
+      }
+      const updated = update(current);
+      if (updated === current) return;
+      const timestamp = Math.max(Date.now(), (Date.parse(current.lastModified) || 0) + 1);
+      const next = { ...updated, lastModified: new Date(timestamp).toISOString() };
+      // Batch delivery must not be acknowledged before its recovery data exists.
+      // React's deferred state updater is not a persistence boundary.
+      recordPendingEdit(current, next, rowId, requireJournal);
+      currentRef.current = next;
       editGeneration.current += 1;
+      enqueue(next);
       setSave({ kind: "saving" });
-      setProject(current => {
-        if (!current) return null;
-        const timestamp = Math.max(Date.now(), (Date.parse(current.lastModified) || 0) + 1);
-        const next = { ...update(current), lastModified: new Date(timestamp).toISOString() };
-        recordPendingEdit(current, next, rowId);
-        return next;
-      });
+      setProject(next);
     };
     return {
-      updateProject: change,
-      updateRow: (id, update) => change(p => ({ ...p, rows: p.rows.map(row => row.id === id ? update(row) : row) }), id),
-      renameProject: name => change(p => ({ ...p, name })),
-      setContext: (field, text) => change(p => ({ ...p, context: { ...p.context, [field]: text } })),
-      addCharacter: fields => {
+      updateProject: (update, requireJournal) => change(update, undefined, requireJournal),
+      updateRow: (id, update) =>
+        change(
+          (p) => ({ ...p, rows: p.rows.map((row) => (row.id === id ? update(row) : row)) }),
+          id,
+        ),
+      renameProject: (name) => change((p) => ({ ...p, name })),
+      setContext: (field, text) =>
+        change((p) => ({ ...p, context: { ...p.context, [field]: text } })),
+      addCharacter: (fields) => {
         const base = slugId(fields?.name ?? "");
         const id = `${base}_${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
-        change(p => ({ ...p, characters: [...p.characters, {
-          id, name: "New character", role: "", tone: "", description: "", ...fields,
-        }] }));
+        change((p) => ({
+          ...p,
+          characters: [
+            ...p.characters,
+            {
+              id,
+              name: "New character",
+              role: "",
+              tone: "",
+              description: "",
+              ...fields,
+            },
+          ],
+        }));
         return id;
       },
-      updateCharacter: (id, patch) => change(p => ({
-        ...p, characters: p.characters.map(c => c.id === id ? { ...c, ...patch } : c),
-      })),
-      removeCharacter: id => change(p => ({
-        ...p,
-        characters: p.characters.filter(c => c.id !== id),
-        rows: p.rows.map(row => row.characterId === id ? withSpeaker(row, undefined) : row),
-      })),
-      addGlossary: fields => {
+      updateCharacter: (id, patch) =>
+        change((p) => ({
+          ...p,
+          characters: p.characters.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+        })),
+      removeCharacter: (id) =>
+        change((p) => ({
+          ...p,
+          characters: p.characters.filter((c) => c.id !== id),
+          rows: p.rows.map((row) => (row.characterId === id ? withSpeaker(row, undefined) : row)),
+        })),
+      addGlossary: (fields) => {
         const id = crypto.randomUUID();
-        change(p => ({ ...p, glossary: [{ id, en: "", jp: "", explanation: "", ...fields }, ...p.glossary] }));
+        change((p) => ({
+          ...p,
+          glossary: [{ id, en: "", jp: "", explanation: "", ...fields }, ...p.glossary],
+        }));
         return id;
       },
-      updateGlossary: (id, patch) => change(p => ({
-        ...p, glossary: p.glossary.map(term => term.id === id ? { ...term, ...patch } : term),
-      })),
-      removeGlossary: id => change(p => ({ ...p, glossary: p.glossary.filter(term => term.id !== id) })),
+      updateGlossary: (id, patch) =>
+        change((p) => ({
+          ...p,
+          glossary: p.glossary.map((term) => (term.id === id ? { ...term, ...patch } : term)),
+        })),
+      removeGlossary: (id) =>
+        change((p) => ({ ...p, glossary: p.glossary.filter((term) => term.id !== id) })),
     };
-  }, []);
+  }, [enqueue]);
 
   return { project, save, actions, load, restoreUnsaved, unload, forget };
 }
