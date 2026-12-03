@@ -1,4 +1,10 @@
-import { hasJapanese, type RowLoc, type SourceKind, type StagedTable } from "./importers.ts";
+import {
+  hasJapanese,
+  type RowLoc,
+  type SourceKind,
+  type StagedTable,
+  type TextEncoding,
+} from "./importers.ts";
 import type { MoriCharacter, MoriProject, MoriRow } from "./model.ts";
 import type { CharacterTemplate } from "./templates.ts";
 
@@ -22,6 +28,7 @@ export const EMPTY_MAPPING: Mapping = { id: "", src: "", tr: "", spk: "", note: 
 export interface SourceRecord {
   path: string;
   kind: SourceKind;
+  encoding?: TextEncoding;
   sheet?: string;
   headerRow?: number;
   /** Tabular: grid column of the mapped translation; absent means export adds a "Japanese" column after lastCol. */
@@ -37,12 +44,26 @@ export const signatureOf = (headers: string[]) => headers.join("\u001f");
 
 const ROLE_PATTERNS: Record<keyof Mapping, RegExp[]> = {
   // Earlier patterns win.
-  tr: [/^(japanese|ja|jp|jpn|ja[-_ ]?jp|translation|text[ _-]?ja|msgstr|日本語|和訳)$/i, /japanese|日本語|\[ja\]|\bja\b|\bjp\b/i, /\btranslat(ion|ed)\b|訳/i],
-  src: [/^(english|en|eng|en[-_ ]?(us|gb)|source|text[ _-]?en|src|original|msgid|英語)$/i, /english|\ben\b|英語/i,
-    /^(original text|text|string|content|value|message|line|dialogue)$/i, /source|original/i],
-  id: [/^(text[ _-]?id|string[ _-]?id|id|key|msgctxt|identifier|loc ?key|code)$/i, /\bid\b|key|identifier|variable/i],
+  tr: [
+    /^(japanese|ja|jp|jpn|ja[-_ ]?jp|translation|text[ _-]?ja|msgstr|日本語|和訳)$/i,
+    /japanese|日本語|\[ja\]|\bja\b|\bjp\b/i,
+    /\btranslat(ion|ed)\b|訳/i,
+  ],
+  src: [
+    /^(english|en|eng|en[-_ ]?(us|gb)|source|text[ _-]?en|src|original|msgid|英語)$/i,
+    /english|\ben\b|英語/i,
+    /^(original text|text|string|content|value|message|line|dialogue)$/i,
+    /source|original/i,
+  ],
+  id: [
+    /^(text[ _-]?id|string[ _-]?id|id|key|msgctxt|identifier|loc ?key|code)$/i,
+    /\bid\b|key|identifier|variable/i,
+  ],
   spk: [/^(speaker|character|who|actor|voice|npc|chara)$/i, /speaker|character|actor/i],
-  note: [/^(notes?|context|comments?|desc|description|memo|hint|remarks?|max[ _-]?length)$/i, /comment|note|context|memo|direction/i],
+  note: [
+    /^(notes?|context|comments?|desc|description|memo|hint|remarks?|max[ _-]?length)$/i,
+    /comment|note|context|memo|direction/i,
+  ],
 };
 
 /**
@@ -54,7 +75,8 @@ export function guessMapping(headers: string[], rows: string[][] = []): Mapping 
   const mapping: Mapping = { ...EMPTY_MAPPING };
   const taken = new Set<string>();
   const sample = rows.slice(0, 300);
-  const values = (header: string) => sample.map(row => (row[headers.indexOf(header)] ?? "").trim()).filter(Boolean);
+  const values = (header: string) =>
+    sample.map((row) => (row[headers.indexOf(header)] ?? "").trim()).filter(Boolean);
   const share = (header: string, test: (v: string) => boolean) => {
     const filled = values(header);
     return filled.length ? filled.filter(test).length / filled.length : 0;
@@ -71,26 +93,45 @@ export function guessMapping(headers: string[], rows: string[][] = []): Mapping 
   };
   const pick = (role: keyof Mapping, ok: (header: string) => boolean = () => true) => {
     for (const pattern of ROLE_PATTERNS[role]) {
-      const header = headers.find(h => !taken.has(h) && pattern.test(h.trim()) && ok(h));
+      const header = headers.find((h) => !taken.has(h) && pattern.test(h.trim()) && ok(h));
       if (header) return take(role, header);
     }
   };
 
   pick("tr");
-  if (!mapping.tr) take("tr", headers.find(h => !taken.has(h) && mostlyJapanese(h)));
-  pick("src", h => !sample.length || !mostlyJapanese(h));
+  if (!mapping.tr)
+    take(
+      "tr",
+      headers.find((h) => !taken.has(h) && mostlyJapanese(h)),
+    );
+  pick("src", (h) => !sample.length || !mostlyJapanese(h));
   pick("id", unique);
   pick("spk");
   pick("note");
   if (!mapping.src && sample.length) {
     // The non-Japanese column with the most letters overall.
-    const scored = headers.filter(h => !taken.has(h)).map(h => ({
-      h, score: values(h).filter(v => /\p{L}/u.test(v) && !hasJapanese(v)).reduce((sum, v) => sum + v.length, 0),
-    })).sort((a, b) => b.score - a.score);
+    const scored = headers
+      .filter((h) => !taken.has(h))
+      .map((h) => ({
+        h,
+        score: values(h)
+          .filter((v) => /\p{L}/u.test(v) && !hasJapanese(v))
+          .reduce((sum, v) => sum + v.length, 0),
+      }))
+      .sort((a, b) => b.score - a.score);
     if (scored[0]?.score) take("src", scored[0].h);
   }
   if (!mapping.id && sample.length) {
-    take("id", headers.find(h => !taken.has(h) && unique(h) && share(h, v => /^[\w.\-/:[\]#]{1,64}$/.test(v)) > 0.8 && values(h).length >= sample.length * 0.8));
+    take(
+      "id",
+      headers.find(
+        (h) =>
+          !taken.has(h) &&
+          unique(h) &&
+          share(h, (v) => /^[\w.\-/:[\]#]{1,64}$/.test(v)) > 0.8 &&
+          values(h).length >= sample.length * 0.8,
+      ),
+    );
   }
   return mapping;
 }
@@ -120,27 +161,57 @@ export interface ImportPlan {
   originals: Originals;
   /** Lines already in the project whose file was added again: their position in the new copy of the file. */
   relocated: Record<string, RowLoc>;
-  stats: { lines: number; existing: number; duplicateLines: number; speakers: number; sheets: number; alreadyPresent: number };
+  stats: {
+    lines: number;
+    existing: number;
+    duplicateLines: number;
+    speakers: number;
+    sheets: number;
+    alreadyPresent: number;
+  };
 }
 
-const slug = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "character";
+const slug = (name: string) =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "character";
 /** Prefix of generated IDs: the file name without extension, plus the tab for multi-tab workbooks ("Book/Menus"). */
-const labelOf = (source: Pick<StagedTable, "name">) => source.name.replace(/\.[^.·]+( · |$)/, "$1").replace(" · ", "/");
+const labelOf = (source: Pick<StagedTable, "name">) =>
+  source.name.replace(/\.[^.·]+( · |$)/, "$1").replace(" · ", "/");
 
 /** A readable position for generated IDs: row number, line number, paragraph or entry. */
 const positionOf = (loc: RowLoc | undefined, index: number) =>
-  loc?.r !== undefined ? loc.r + 1 : loc?.line !== undefined ? loc.line + 1 : loc?.p !== undefined ? loc.p + 1 : loc?.entry !== undefined ? loc.entry + 1 : index + 1;
+  loc?.r !== undefined
+    ? loc.r + 1
+    : loc?.line !== undefined
+      ? loc.line + 1
+      : loc?.p !== undefined
+        ? loc.p + 1
+        : loc?.entry !== undefined
+          ? loc.entry + 1
+          : index + 1;
 
-export function planImport({ sources, mappingFor, characterTemplates, existing }: PlanInput): ImportPlan {
+export function planImport({
+  sources,
+  mappingFor,
+  characterTemplates,
+  existing,
+}: PlanInput): ImportPlan {
   const issues: string[] = [];
   const warnings: string[] = [];
   const rows: MoriRow[] = [];
   const characters: MoriCharacter[] = [];
   const records: SourceRecord[] = [];
   const originals: Originals = {};
-  const owners = new Map<string, string>((existing?.rows ?? []).map(row => [row.id, row.sourceFile ?? ""]));
-  const speakerIds = new Map<string, string>((existing?.characters ?? []).map(c => [c.name.trim().toLowerCase(), c.id]));
-  const takenIds = new Set<string>((existing?.characters ?? []).map(c => c.id));
+  const owners = new Map<string, string>(
+    (existing?.rows ?? []).map((row) => [row.id, row.sourceFile ?? ""]),
+  );
+  const speakerIds = new Map<string, string>(
+    (existing?.characters ?? []).map((c) => [c.name.trim().toLowerCase(), c.id]),
+  );
+  const takenIds = new Set<string>((existing?.characters ?? []).map((c) => c.id));
   const sourceFiles = new Set<string>();
   const relocated: Record<string, RowLoc> = {};
   let alreadyPresent = 0;
@@ -156,7 +227,7 @@ export function planImport({ sources, mappingFor, characterTemplates, existing }
     for (let n = 2; takenIds.has(id); n++) id = `${base}-${n}`;
     takenIds.add(id);
     speakerIds.set(key, id);
-    const template = characterTemplates.find(t => t.name.trim().toLowerCase() === key);
+    const template = characterTemplates.find((t) => t.name.trim().toLowerCase() === key);
     characters.push({
       id,
       name,
@@ -197,14 +268,17 @@ export function planImport({ sources, mappingFor, characterTemplates, existing }
       const owner = owners.get(id);
       if (owner !== undefined) {
         // Re-adding a file to its project only brings in the new lines.
-        if (existing && owner === source.path && existing.rows.some(row => row.id === id)) {
+        if (existing && owner === source.path && existing.rows.some((row) => row.id === id)) {
           alreadyPresent++;
-          if (loc && source.original !== undefined) relocated[id] = source.sheet ? { ...loc, sheet: source.sheet } : loc;
+          if (loc && source.original !== undefined)
+            relocated[id] = source.sheet ? { ...loc, sheet: source.sheet } : loc;
           return;
         }
         let n = 2;
         while (owners.has(`${id} (${n})`)) n++;
-        warnings.push(`Text ID “${id}” appears more than once, so the copy in ${source.name} became “${id} (${n})”.`);
+        warnings.push(
+          `Text ID “${id}” appears more than once, so the copy in ${source.name} became “${id} (${n})”.`,
+        );
         id = `${id} (${n})`;
       }
       owners.set(id, source.path);
@@ -221,7 +295,9 @@ export function planImport({ sources, mappingFor, characterTemplates, existing }
         characterId: characterFor(speaker),
         ...(existingText.trim() ? { legacy: existingText } : {}),
         ...(note ? { note } : {}),
-        ...(loc && source.original !== undefined ? { loc: source.sheet ? { ...loc, sheet: source.sheet } : loc } : {}),
+        ...(loc && source.original !== undefined
+          ? { loc: source.sheet ? { ...loc, sheet: source.sheet } : loc }
+          : {}),
       });
       sourceFiles.add(source.path);
     });
@@ -231,6 +307,7 @@ export function planImport({ sources, mappingFor, characterTemplates, existing }
       records.push({
         path: source.path,
         kind: source.kind,
+        ...(source.encoding ? { encoding: source.encoding } : {}),
         ...(source.sheet ? { sheet: source.sheet } : {}),
         ...(source.headerRow !== undefined ? { headerRow: source.headerRow } : {}),
         ...(source.colIndex && trColumn >= 0 ? { targetCol: source.colIndex[trColumn] } : {}),
@@ -241,14 +318,15 @@ export function planImport({ sources, mappingFor, characterTemplates, existing }
   }
 
   // Re-adding files the project already has is allowed: it refreshes their saved copies for export.
-  if (!rows.length && !issues.length && !alreadyPresent) issues.push("None of the staged lines have source text to import.");
+  if (!rows.length && !issues.length && !alreadyPresent)
+    issues.push("None of the staged lines have source text to import.");
 
   const bySource = new Map<string, number>();
   for (const row of rows) {
     const key = row.source.trim();
     bySource.set(key, (bySource.get(key) ?? 0) + 1);
   }
-  const duplicateLines = rows.filter(row => (bySource.get(row.source.trim()) ?? 0) > 1).length;
+  const duplicateLines = rows.filter((row) => (bySource.get(row.source.trim()) ?? 0) > 1).length;
 
   return {
     rows,
@@ -261,10 +339,10 @@ export function planImport({ sources, mappingFor, characterTemplates, existing }
     relocated,
     stats: {
       lines: rows.length,
-      existing: rows.filter(row => row.legacy).length,
+      existing: rows.filter((row) => row.legacy).length,
       duplicateLines,
       speakers: characters.length,
-      sheets: sources.filter(source => source.kind === "sheet").length,
+      sheets: sources.filter((source) => source.kind === "sheet").length,
       alreadyPresent,
     },
   };
@@ -275,9 +353,9 @@ export function planImport({ sources, mappingFor, characterTemplates, existing }
  * already in the project move to their position in the new copy (or lose it when they're gone from it).
  */
 export function appendPlan(project: MoriProject, plan: ImportPlan): MoriProject {
-  const replaced = new Set(plan.sources.map(s => `${s.path}\u001f${s.sheet ?? ""}`));
+  const replaced = new Set(plan.sources.map((s) => `${s.path}\u001f${s.sheet ?? ""}`));
   const refreshed = new Set(Object.keys(plan.originals));
-  const rows = project.rows.map(row => {
+  const rows = project.rows.map((row) => {
     if (!row.sourceFile || !refreshed.has(row.sourceFile)) return row;
     const { loc: _old, ...rest } = row;
     const loc = plan.relocated[row.id];
@@ -288,7 +366,10 @@ export function appendPlan(project: MoriProject, plan: ImportPlan): MoriProject 
     rows: [...rows, ...plan.rows],
     characters: [...project.characters, ...plan.characters],
     sourceFiles: [...new Set([...(project.sourceFiles ?? []), ...plan.sourceFiles])],
-    sources: [...(project.sources ?? []).filter(s => !replaced.has(`${s.path}\u001f${s.sheet ?? ""}`)), ...plan.sources],
+    sources: [
+      ...(project.sources ?? []).filter((s) => !replaced.has(`${s.path}\u001f${s.sheet ?? ""}`)),
+      ...plan.sources,
+    ],
     originals: { ...(project.originals ?? {}), ...plan.originals },
     lastModified: new Date().toISOString(),
   };

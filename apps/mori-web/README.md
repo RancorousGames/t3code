@@ -44,8 +44,14 @@ Product goals and workflows: [MORI_PRODUCT_AND_UI_BRIEF_FOR_CLAUDE.md](MORI_PROD
 - **Export back to the original files** (Project & files): each imported file is kept unchanged in the
   project, and export writes the translations into a copy of it: the translation column (or a new
   "Japanese" column) of spreadsheets, in place of the English for JSON, PO, scripts, text and Word. XLSX
-  keeps styles and other tabs; a Word paragraph's text goes into its first run. Several files download as
-  one zip. Projects imported before this get it by adding their files again.
+  keeps styles and other tabs; a Word paragraph's text goes into its first run. Importing and exporting
+  without editing translations (in either export mode) preserves the original byte-for-byte, including its
+  BOM, whitespace, and Office archive. Text import supports UTF-8 and BOM-marked UTF-16 LE/BE; convert
+  other encodings before importing. Older projects must re-add their source files to recover any BOM or
+  encoding lost by older importers. When translations change, CSV quoting and JSON formatting may be
+  regenerated; edited JSON uses JavaScript number precision, so use string IDs for large integers. PO
+  exports edit only the first plural translation; edited Office packages may be repacked. Several files
+  download as one zip. Projects imported before original-file storage can re-add their files to enable it.
 - **Templates**: saved characters, context and glossaries, reused in projects. Saved templates are
   copied in, so editing a template never changes existing work.
 - **Saving**: on Windows desktop, projects use an isolated native JSON store with atomic writes
