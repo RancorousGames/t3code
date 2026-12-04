@@ -48,7 +48,8 @@ export function batchTranslationPrompt(project: MoriProject, rows: MoriRow[]): s
       : "",
     "Do not overwrite or modify existing curated text. Return proposals only.",
     "Output STRICT JSON and no prose or markdown, matching:",
-    '{"translations":[{"id":"the exact string ID","japanese":"natural Japanese translation"}]}',
+    '{"translations":[{"id":"the exact string ID","japanese":"natural Japanese translation","confidence":85}]}',
+    "For every proposal include a confidence score (0–100), reflecting uncertainty about context, terminology and wording. This is a self-assessment, not a probability.",
     "Return exactly one proposal per requested ID. Never invent other IDs.",
     "Global translation rules:",
     project.context.global.slice(0, 3500),
@@ -64,6 +65,7 @@ export function batchTranslationPrompt(project: MoriProject, rows: MoriRow[]): s
 export interface BatchTranslation {
   id: string;
   japanese: string;
+  confidence?: number;
 }
 export function parseBatchReply(reply: string, expectedIds: readonly string[]): BatchTranslation[] {
   if (!expectedIds.length || expectedIds.length > AI_BATCH_LIMIT)
@@ -107,18 +109,37 @@ export function parseBatchReply(reply: string, expectedIds: readonly string[]): 
       );
     }
     seen.add(entry.id);
-    results.push({ id: entry.id, japanese: entry.japanese });
+    const confidence = "confidence" in entry ? entry.confidence : undefined;
+    results.push({
+      id: entry.id,
+      japanese: entry.japanese,
+      ...(typeof confidence === "number" &&
+      Number.isFinite(confidence) &&
+      confidence >= 0 &&
+      confidence <= 100
+        ? { confidence }
+        : {}),
+    });
   }
   return results;
 }
 
 /** Stores an AI proposal as the line's AI draft. Curated and locked lines are left alone,
  * and the replaced draft goes into Versions. */
-export function withAIDraft(row: MoriRow, japanese: string): MoriRow {
-  if (row.isLocked || row.final.trim() || row.ai === japanese) return row;
+export function withAIDraft(row: MoriRow, japanese: string, confidence?: number): MoriRow {
+  if (row.isLocked || row.final.trim()) return row;
+  if (row.ai === japanese) return row;
+  // A new draft must never inherit the previous proposal's confidence.
+  const { confidence: _previousConfidence, ...rest } = row;
   return {
-    ...row,
+    ...rest,
     ai: japanese,
+    ...(typeof confidence === "number" &&
+    Number.isFinite(confidence) &&
+    confidence >= 0 &&
+    confidence <= 100
+      ? { confidence }
+      : {}),
     status: "draft",
     ...(row.ai
       ? {
@@ -146,24 +167,24 @@ export function mergeChatBatchDrafts(
   ) {
     throw Error("Batch does not match this project. No drafts changed.");
   }
-  const translations = new Map(proposals.map((p) => [p.id, p.japanese]));
+  const translations = new Map(proposals.map((p) => [p.id, p]));
   let added = 0;
   let skipped = 0;
-  const accepted = new Map<string, string>();
+  const accepted = new Map<string, BatchTranslation>();
   for (const id of request.ids) {
     const row = project.rows.find((item) => item.id === id);
     const next = translations.get(id);
     if (!next) throw Error("A proposal is missing. No drafts changed.");
     // A human edit, lock, or another draft arriving while the request was in
     // flight wins. Still save the other valid proposals from this response.
-    if (!row || !canDraft(row) || (row.ai?.trim() && row.ai !== next)) {
+    if (!row || !canDraft(row) || (row.ai?.trim() && row.ai !== next.japanese)) {
       skipped++;
       continue;
     }
     if (row.source !== request.sources[id]) {
       throw Error("A source line changed or became protected. No drafts changed.");
     }
-    if (row.ai !== next) {
+    if (row.ai !== next.japanese) {
       accepted.set(id, next);
       added++;
     }
@@ -173,8 +194,8 @@ export function mergeChatBatchDrafts(
     project: {
       ...project,
       rows: project.rows.map((row) => {
-        const text = accepted.get(row.id);
-        return text ? withAIDraft(row, text) : row;
+        const proposal = accepted.get(row.id);
+        return proposal ? withAIDraft(row, proposal.japanese, proposal.confidence) : row;
       }),
     },
     added,

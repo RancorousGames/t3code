@@ -32,9 +32,9 @@ Return exactly **one JSON object**, no prose, markdown fences, analysis, or expl
 ```json
 {
   "translations": [
-    {"id": "the original ID", "japanese": "the Japanese proposal"}
+    { "id": "the original ID", "japanese": "the Japanese proposal", "confidence": 85 }
   ]
 }
 ```
 
-The number of `translations` MUST equal the number of input lines. Keep each `id` byte-for-byte identical to the request. Each `japanese` must be a nonempty string. Escape newlines and quotes as valid JSON.
+The number of `translations` MUST equal the number of input lines. Keep each `id` byte-for-byte identical to the request. Each `japanese` must be a nonempty string. Each `confidence` must be a number from 0 to 100: a self-assessment of how certain you are about the translation's context, terminology and wording, not a calibrated probability. Escape newlines and quotes as valid JSON.

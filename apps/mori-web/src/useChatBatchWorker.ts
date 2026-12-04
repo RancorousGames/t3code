@@ -38,7 +38,7 @@ type PendingJob = {
   stage: BatchStage;
   conversationId: string | null;
   folder: string | null;
-  proposals?: { id: string; japanese: string }[];
+  proposals?: import("./ai-batch.ts").BatchTranslation[];
   error?: string | undefined;
   invalidResponseFingerprint?: string | undefined;
   invalidResponseSince?: number | undefined;

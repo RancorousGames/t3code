@@ -1,4 +1,9 @@
-import { editFinalText, recordFinalVersion, type MoriGlossaryEntry, type MoriRow } from "./model.ts";
+import {
+  editFinalText,
+  recordFinalVersion,
+  type MoriGlossaryEntry,
+  type MoriRow,
+} from "./model.ts";
 
 // Placeholders, markup tags and printf-style codes that must survive translation.
 const TOKEN_PATTERN = /\{[^{}\s]+\}|<\/?[a-zA-Z][^<>]*>|%(?:\d+\$)?[sdif]/g;
@@ -29,8 +34,27 @@ export type RowStatus = "pending" | "draft" | "translated";
 export const statusOf = (row: MoriRow): RowStatus =>
   row.final.trim() ? "translated" : row.ai?.trim() || row.legacy?.trim() ? "draft" : "pending";
 
+/** Find the next unfinished, unlocked line in Matrix display order, wrapping once. */
+export function nextUnfinishedRow(
+  rows: readonly MoriRow[],
+  activeId: string | null,
+): MoriRow | undefined {
+  const groups = new Map<string, MoriRow[]>();
+  for (const row of rows) {
+    const key = row.sourceFile ?? "";
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  const ordered = [...groups.values()].flat();
+  const index = ordered.findIndex((row) => row.id === activeId);
+  return [...ordered.slice(index + 1), ...ordered.slice(0, Math.max(index, 0))].find(
+    (row) => !row.isLocked && statusOf(row) !== "translated",
+  );
+}
+
 export const glossaryHits = (source: string, glossary: MoriGlossaryEntry[]): MoriGlossaryEntry[] =>
-  glossary.filter(entry => entry.en.trim() && termPattern(entry.en.trim()).test(source));
+  glossary.filter((entry) => entry.en.trim() && termPattern(entry.en.trim()).test(source));
 
 export interface RowWarning {
   kind: "missing-token" | "extra-token" | "linebreaks" | "glossary" | "locked-empty";
@@ -44,25 +68,36 @@ export function checkRow(row: MoriRow, glossary: MoriGlossaryEntry[]): RowWarnin
   const warnings: RowWarning[] = [];
   const final = row.final;
   if (row.isLocked && !final.trim()) {
-    warnings.push({ kind: "locked-empty", message: "Locked, but there is no curated translation." });
+    warnings.push({
+      kind: "locked-empty",
+      message: "Locked, but there is no curated translation.",
+    });
   }
   if (!final.trim()) return warnings;
 
   const sourceTokens = new Set(extractTokens(row.source));
   const finalTokens = new Set(extractTokens(final));
   for (const token of sourceTokens) {
-    if (!finalTokens.has(token)) warnings.push({ kind: "missing-token", token, message: `Missing placeholder ${token}` });
+    if (!finalTokens.has(token))
+      warnings.push({ kind: "missing-token", token, message: `Missing placeholder ${token}` });
   }
   for (const token of finalTokens) {
     if (!sourceTokens.has(token)) {
-      warnings.push({ kind: "extra-token", token, message: `Placeholder ${token} is not in the source` });
+      warnings.push({
+        kind: "extra-token",
+        token,
+        message: `Placeholder ${token} is not in the source`,
+      });
     }
   }
 
   const sourceBreaks = row.source.split("\n").length - 1;
   const finalBreaks = final.split("\n").length - 1;
   if (sourceBreaks !== finalBreaks) {
-    warnings.push({ kind: "linebreaks", message: `Line breaks differ: source ${sourceBreaks}, yours ${finalBreaks}` });
+    warnings.push({
+      kind: "linebreaks",
+      message: `Line breaks differ: source ${sourceBreaks}, yours ${finalBreaks}`,
+    });
   }
 
   for (const term of glossaryHits(row.source, glossary)) {
@@ -75,20 +110,27 @@ export function checkRow(row: MoriRow, glossary: MoriGlossaryEntry[]): RowWarnin
 
 export const findDuplicates = (rows: MoriRow[], row: MoriRow): MoriRow[] => {
   const source = row.source.trim();
-  return rows.filter(other => other.id !== row.id && other.source.trim() === source);
+  return rows.filter((other) => other.id !== row.id && other.source.trim() === source);
 };
 
-export const findUsages = (rows: MoriRow[], phrase: string, limit = 8): { total: number; rows: MoriRow[] } => {
+export const findUsages = (
+  rows: MoriRow[],
+  phrase: string,
+  limit = 8,
+): { total: number; rows: MoriRow[] } => {
   const needle = phrase.trim();
   if (!needle) return { total: 0, rows: [] };
   const pattern = termPattern(needle);
-  const matches = rows.filter(row => pattern.test(row.source));
+  const matches = rows.filter((row) => pattern.test(row.source));
   return { total: matches.length, rows: matches.slice(0, limit) };
 };
 
 /** True when an AI draft exists but skips the Japanese of a glossary term its English uses. */
 export const draftMissesGlossary = (row: MoriRow, glossary: MoriGlossaryEntry[]): boolean =>
-  !!row.ai?.trim() && glossaryHits(row.source, glossary).some(term => term.jp.trim() && !row.ai?.includes(term.jp.trim()));
+  !!row.ai?.trim() &&
+  glossaryHits(row.source, glossary).some(
+    (term) => term.jp.trim() && !row.ai?.includes(term.jp.trim()),
+  );
 
 export interface TermImpact {
   /** Every line whose English uses the term. */
@@ -108,11 +150,23 @@ export interface TermImpact {
 }
 
 /** How a glossary term is used across the project, for the summary shown after adding or changing it. */
-export function termImpact(rows: MoriRow[], term: Pick<MoriGlossaryEntry, "en" | "jp">, previousJp = ""): TermImpact {
+export function termImpact(
+  rows: MoriRow[],
+  term: Pick<MoriGlossaryEntry, "en" | "jp">,
+  previousJp = "",
+): TermImpact {
   const en = term.en.trim();
   const jp = term.jp.trim();
   const previous = previousJp.trim();
-  const impact: TermImpact = { lines: [], consistent: [], mismatched: [], locked: [], drafts: [], untranslated: [], replaceable: [] };
+  const impact: TermImpact = {
+    lines: [],
+    consistent: [],
+    mismatched: [],
+    locked: [],
+    drafts: [],
+    untranslated: [],
+    replaceable: [],
+  };
   if (!en) return impact;
   const pattern = termPattern(en);
   for (const row of rows) {
@@ -139,10 +193,15 @@ export type TextPart = { kind: "plain" | "token" | "term"; text: string; term?: 
 
 /** Splits text into plain runs, placeholder tokens and glossary terms for highlighting. */
 export function markText(text: string, glossary: MoriGlossaryEntry[]): TextPart[] {
-  const terms = glossary.filter(entry => entry.en.trim()).sort((a, b) => b.en.length - a.en.length);
-  const alternatives = [TOKEN_PATTERN.source, ...terms.map(entry => termSource(entry.en.trim()))];
+  const terms = glossary
+    .filter((entry) => entry.en.trim())
+    .sort((a, b) => b.en.length - a.en.length);
+  const alternatives = [TOKEN_PATTERN.source, ...terms.map((entry) => termSource(entry.en.trim()))];
   const pattern = new RegExp(alternatives.join("|"), "giu");
-  const exact = terms.map(entry => ({ entry, test: new RegExp(`^${termSource(entry.en.trim())}$`, "iu") }));
+  const exact = terms.map((entry) => ({
+    entry,
+    test: new RegExp(`^${termSource(entry.en.trim())}$`, "iu"),
+  }));
   const parts: TextPart[] = [];
   let last = 0;
   for (const match of text.matchAll(pattern)) {
@@ -165,14 +224,24 @@ export function markText(text: string, glossary: MoriGlossaryEntry[]): TextPart[
 
 export type RowFilter = "all" | "todo" | "draft" | "translated" | "locked" | "warnings";
 
-export function matchesFilter(row: MoriRow, filter: RowFilter, glossary: MoriGlossaryEntry[]): boolean {
+export function matchesFilter(
+  row: MoriRow,
+  filter: RowFilter,
+  glossary: MoriGlossaryEntry[],
+): boolean {
   switch (filter) {
-    case "all": return true;
-    case "todo": return !row.isLocked && statusOf(row) !== "translated";
-    case "draft": return statusOf(row) === "draft";
-    case "translated": return statusOf(row) === "translated";
-    case "locked": return row.isLocked === true;
-    case "warnings": return checkRow(row, glossary).length > 0;
+    case "all":
+      return true;
+    case "todo":
+      return !row.isLocked && statusOf(row) !== "translated";
+    case "draft":
+      return statusOf(row) === "draft";
+    case "translated":
+      return statusOf(row) === "translated";
+    case "locked":
+      return row.isLocked === true;
+    case "warnings":
+      return checkRow(row, glossary).length > 0;
   }
 }
 
@@ -188,20 +257,32 @@ export interface ViewFilters {
 }
 
 /** Lines the Matrix shows. The active line stays visible even when it stops matching the filters. */
-export function visibleRows(rows: MoriRow[], view: ViewFilters, names: Map<string, string>, activeId: string | null, glossary: MoriGlossaryEntry[]): MoriRow[] {
+export function visibleRows(
+  rows: MoriRow[],
+  view: ViewFilters,
+  names: Map<string, string>,
+  activeId: string | null,
+  glossary: MoriGlossaryEntry[],
+): MoriRow[] {
   const query = view.query.trim().toLowerCase();
-  const term = view.term ? glossary.find(entry => entry.id === view.term) : undefined;
+  const term = view.term ? glossary.find((entry) => entry.id === view.term) : undefined;
   const termTest = term?.en.trim() ? termPattern(term.en.trim()) : null;
-  return rows.filter(row => {
+  return rows.filter((row) => {
     if (row.id === activeId) return true;
     if (view.file && row.sourceFile !== view.file) return false;
     if (termTest && !termTest.test(row.source)) return false;
-    if (view.speaker === "none" ? row.characterId : view.speaker !== "any" && row.characterId !== view.speaker) return false;
+    if (
+      view.speaker === "none"
+        ? row.characterId
+        : view.speaker !== "any" && row.characterId !== view.speaker
+    )
+      return false;
     if (!matchesFilter(row, view.filter, glossary)) return false;
     if (!query) return true;
     const speaker = row.characterId ? names.get(row.characterId) : undefined;
-    return [row.id, row.source, row.legacy, row.ai, row.final, speaker]
-      .some(value => typeof value === "string" && value.toLowerCase().includes(query));
+    return [row.id, row.source, row.legacy, row.ai, row.final, speaker].some(
+      (value) => typeof value === "string" && value.toLowerCase().includes(query),
+    );
   });
 }
 

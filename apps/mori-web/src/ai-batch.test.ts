@@ -5,6 +5,7 @@ import {
   mergeChatBatchDrafts,
   nextDraftCandidates,
   parseBatchReply,
+  withAIDraft,
 } from "./ai-batch.ts";
 import type { MoriProject } from "./model.ts";
 
@@ -53,6 +54,22 @@ test("structured ChatGPT draft response accepts only expected unique IDs", () =>
   const got = parseBatchReply(reply, ["first", "second"]);
   assert.equal(got[0]?.japanese, "こんにちは、{PLAYER}。");
   assert.equal(got.length, 2);
+  assert.deepEqual(
+    parseBatchReply('{"translations":[{"id":"first","japanese":"draft","confidence":0}]}', [
+      "first",
+    ]),
+    [{ id: "first", japanese: "draft", confidence: 0 }],
+  );
+  assert.deepEqual(
+    parseBatchReply('{"translations":[{"id":"first","japanese":"draft","confidence":101}]}', [
+      "first",
+    ]),
+    [{ id: "first", japanese: "draft" }],
+  );
+  assert.equal(
+    withAIDraft({ ...project().rows[0]!, ai: "old", confidence: 30 }, "new").confidence,
+    undefined,
+  );
   assert.throws(() => parseBatchReply(reply, ["first"]), /missing/);
   assert.throws(
     () => parseBatchReply('{"translations":[{"id":"foreign","japanese":"huh"}]}', ["first"]),
@@ -85,7 +102,7 @@ test("interrupted batch replay saves remaining drafts without replacing concurre
     ids,
     sources: Object.fromEntries(current.rows.map((row) => [row.id, row.source])),
   };
-  const proposals = ids.map((id) => ({ id, japanese: "proposal " + id }));
+  const proposals = ids.map((id) => ({ id, japanese: "proposal " + id, confidence: 45 }));
   const result = mergeChatBatchDrafts(current, request, proposals);
   assert.equal(result.added, 1);
   assert.equal(result.skipped, 3);
@@ -95,6 +112,7 @@ test("interrupted batch replay saves remaining drafts without replacing concurre
   assert.strictEqual(result.project.rows[4], current.rows[4]);
   assert.equal(result.project.rows[1]?.ai, "proposal second");
   assert.equal(result.project.rows[1]?.status, "draft");
+  assert.equal(result.project.rows[1]?.confidence, 45);
   assert.deepEqual(mergeChatBatchDrafts(result.project, request, proposals), {
     project: result.project,
     added: 0,

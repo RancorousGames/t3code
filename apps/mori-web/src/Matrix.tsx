@@ -235,6 +235,18 @@ function LineRow({
   const status = statusOf(row);
   const glossary = prefs.glossaryEnabled ? project.glossary : [];
   const warnings = checkRow(row, glossary);
+  const confidence = row.confidence;
+  const confidenceFlag = !!row.ai?.trim() &&
+    typeof confidence === "number" &&
+    confidence >= 0 &&
+    confidence < 70 && (
+      <span
+        className="ai-confidence"
+        role="img"
+        title={`AI is unsure about this translation. Verify context. (${confidence}/100)`}
+        aria-label={`Low AI confidence: ${confidence}/100`}
+      />
+    );
 
   const collapsedCell = (
     key: ColumnKey,
@@ -259,7 +271,12 @@ function LineRow({
               title="AI translation queued"
             />
           ) : (
-            <span className={`sdot ${status}`} title={`${row.id} · ${tr(STATUS_LABEL[status])}`} />
+            confidenceFlag || (
+              <span
+                className={`sdot ${status}`}
+                title={`${row.id} · ${tr(STATUS_LABEL[status])}`}
+              />
+            )
           )}
         </>
       ) : (
@@ -300,6 +317,7 @@ function LineRow({
                 }
               />
             )}
+            {confidenceFlag}
             {dupes.length > 0 && (
               <span className="dup" title={`Same English as ${dupes.join(", ")}`}>
                 ={dupes.length}
@@ -711,6 +729,15 @@ export function MatrixScreen({
           {bindings.find && <KeyCaps binding={bindings.find} />}
         </label>
         <MatrixBatchControls />
+        <button
+          type="button"
+          className="btn icon"
+          title="Keyboard shortcuts"
+          aria-label="Keyboard shortcuts"
+          onClick={() => openModal({ kind: "shortcuts" })}
+        >
+          <Icon name="keyboard" />
+        </button>
         {prefs.charactersEnabled && (
           <button
             type="button"

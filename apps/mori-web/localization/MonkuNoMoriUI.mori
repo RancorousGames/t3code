@@ -624,6 +624,15 @@
       "note": "src/Chrome.tsx:122 (ui-branch)"
     },
     {
+      "id": "ui.75a1cbde3cb62c",
+      "source": "AI is unsure about this translation. Verify context. ({0}/100)",
+      "ai": "",
+      "final": "",
+      "status": "pending",
+      "sourceFile": "src/Matrix.tsx",
+      "note": "src/Matrix.tsx:240 (jsx-attribute:title)"
+    },
+    {
       "id": "ui.53fd8dcca8c00c",
       "source": "AI paused",
       "ai": "",
@@ -3126,6 +3135,15 @@
       "note": "src/insights.ts:47 (object-property:message)"
     },
     {
+      "id": "ui.746dd0ad81b665",
+      "source": "Low AI confidence: {0}/100",
+      "ai": "",
+      "final": "",
+      "status": "pending",
+      "sourceFile": "src/Matrix.tsx",
+      "note": "src/Matrix.tsx:240 (jsx-attribute:aria-label)"
+    },
+    {
       "id": "ui.467aecca615ced",
       "source": "LOW COST TEST MODE",
       "ai": "",
@@ -3475,6 +3493,15 @@
       "status": "pending",
       "sourceFile": "src/Inspector.tsx",
       "note": "src/Inspector.tsx:100 (jsx-attribute:title)"
+    },
+    {
+      "id": "ui.57ef3bacb42aad",
+      "source": "Next unfinished line (outside editors)",
+      "ai": "",
+      "final": "",
+      "status": "pending",
+      "sourceFile": "src/Dialogs.tsx",
+      "note": "src/Dialogs.tsx:113 (jsx-text)"
     },
     {
       "id": "ui.380371b9e23522",
