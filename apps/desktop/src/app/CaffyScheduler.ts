@@ -231,6 +231,7 @@ export class CaffyScheduler {
   private shutdownUnknownSince: number | null = null;
   private readonly shutdownPC: () => void;
   private readonly workingReports = new Map<string, { observedAt: number; ids: Set<string> }>();
+  private capacityRendererEpoch = 0;
   private nativeCapacityCache: { observedAt: number; ids: string[]; known: boolean } | null = null;
   private readonly automaticAdmissions = new Set<string>();
   private readonly capacityClaims = new Map<string, LocalCapacityClaim>();
@@ -963,6 +964,17 @@ export class CaffyScheduler {
    * UNION so a stale/filtered inventory cannot undercount active agents.
    * An unavailable header snapshot fails closed for auto-admission.
    */
+  invalidateWorkingSnapshot(reporterId?: string) {
+    if (reporterId !== undefined) this.workingReports.delete(reporterId);
+    else {
+      this.workingReports.clear();
+      this.nativeCapacityCache = null;
+      this.capacityRendererEpoch++;
+    }
+    this.shutdownIdleSince = null;
+    return { accepted: true };
+  }
+
   reportWorkingSnapshot(ids: readonly string[], reporterId = "default") {
     if (
       !Array.isArray(ids) ||
@@ -2557,6 +2569,7 @@ export class CaffyScheduler {
   }
 
   private async nativeWorkingInventory(): Promise<{ ids: string[]; known: boolean }> {
+    const epoch = this.capacityRendererEpoch;
     const cached = this.nativeCapacityCache;
     if (cached && Date.now() - cached.observedAt < 5_000)
       return { ids: cached.ids, known: cached.known };
@@ -2585,6 +2598,7 @@ export class CaffyScheduler {
           )
           .map((thread) => nativeOwner(data.environmentId!, thread.id!))
       : [];
+    if (epoch !== this.capacityRendererEpoch) return { ids: [], known: false };
     this.nativeCapacityCache = { observedAt: Date.now(), ids, known };
     return { ids, known };
   }
@@ -2593,6 +2607,7 @@ export class CaffyScheduler {
     observedAt: string;
     limit: number;
     working: number;
+    chatGPTWorking: number | null;
     reserved: number;
     workingIds: string[];
     unknown: number;
@@ -2602,6 +2617,9 @@ export class CaffyScheduler {
     reason: string | null;
   }> {
     this.expireTimedBusy();
+    const epoch = this.capacityRendererEpoch;
+    const nativeInventory = await this.nativeWorkingInventory();
+    const nativeKnown = epoch === this.capacityRendererEpoch && nativeInventory.known;
     const policy = this.keepT3Busy;
     const now = Date.now();
     for (const [reporter, state] of this.workingReports)
@@ -2611,19 +2629,20 @@ export class CaffyScheduler {
     // The ChatGPT sidebar and native orchestration are distinct live inventories.
     const workingIds = new Set<string>();
     for (const report of this.workingReports.values())
-      for (const id of report.ids) workingIds.add(id);
-    const nativeInventory = await this.nativeWorkingInventory();
+      for (const id of report.ids) if (!id.startsWith("t3:")) workingIds.add(id);
+    const chatGPTWorking = this.workingReports.size > 0 ? workingIds.size : null;
     for (const id of nativeInventory.ids) workingIds.add(id);
     const used = workingIds.size;
     const observed = {
       observedAt: new Date(now).toISOString(),
       limit: this.maxWorking,
       working: used,
+      chatGPTWorking,
       workingIds: [...workingIds],
       used,
       available: Math.max(0, this.maxWorking - used),
     };
-    if (this.workingReports.size === 0 || !nativeInventory.known)
+    if (this.workingReports.size === 0 || !nativeKnown)
       return {
         ...observed,
         reserved: 0,

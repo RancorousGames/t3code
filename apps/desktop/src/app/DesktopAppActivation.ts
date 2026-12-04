@@ -454,7 +454,9 @@ export const make = Effect.gen(function* () {
             }
           }
           const data = action === "working_snapshot"
-            ? caffy.reportWorkingSnapshot(request.workingSessionIds ?? [], request.workingReporterId)
+            ? (request.workingSessionIds === undefined || registeredWebContents === null
+                ? caffy.invalidateWorkingSnapshot(request.workingReporterId ?? "default")
+                : caffy.reportWorkingSnapshot(request.workingSessionIds, request.workingReporterId))
             : action === "capacity"
             ? await caffy.capacity()
             : action === "tasks"
@@ -593,6 +595,7 @@ export const make = Effect.gen(function* () {
     detachRendererListeners = null;
     registeredWebContents = null;
     broker.clearRenderer();
+    caffy.invalidateWorkingSnapshot();
   };
 
   return DesktopAppActivation.of({
@@ -702,10 +705,12 @@ export const make = Effect.gen(function* () {
         webContents.on("console-message", onConsoleMessage);
         webContents.on("did-start-navigation", onNavigation);
         webContents.once("destroyed", onUnavailable);
+        webContents.once("render-process-gone", onUnavailable);
         detachRendererListeners = () => {
           webContents.removeListener("console-message", onConsoleMessage);
           webContents.removeListener("did-start-navigation", onNavigation);
           webContents.removeListener("destroyed", onUnavailable);
+          webContents.removeListener("render-process-gone", onUnavailable);
         };
       }
 

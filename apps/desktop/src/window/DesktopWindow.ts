@@ -411,7 +411,7 @@ export const make = Effect.gen(function* () {
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
-        // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
+        // Keep live capacity observations running even while this window is hidden.
         backgroundThrottling: false,
         contextIsolation: true,
         nodeIntegration: false,
@@ -903,7 +903,8 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
-      window.webContents.setBackgroundThrottling(true);
+      // The hidden main renderer owns live automation observations and IPC.
+      // Do not re-enable Chromium background timer throttling after first reveal.
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;

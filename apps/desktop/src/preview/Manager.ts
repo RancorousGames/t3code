@@ -721,17 +721,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     });
   const setWindowBackgroundThrottling = Effect.fnUntraced(function* (
     window: BrowserWindow,
-    enabled: boolean,
   ) {
     if (window.isDestroyed()) return;
     yield* attempt({ operation: "frameCapture.setBackgroundThrottling" }, () =>
-      window.webContents.setBackgroundThrottling(enabled),
+      // The main renderer must continue publishing automation capacity when hidden.
+      // Capture cleanup may restore guest throttling, but never main throttling.
+      window.webContents.setBackgroundThrottling(false),
     );
   });
-  const setFrameCaptureBackgroundThrottling = Effect.fnUntraced(function* (enabled: boolean) {
+  const setFrameCaptureBackgroundThrottling = Effect.fnUntraced(function* () {
     const mainWindow = yield* Ref.get(mainWindowRef);
     if (Option.isNone(mainWindow)) return;
-    yield* setWindowBackgroundThrottling(mainWindow.value, enabled);
+    yield* setWindowBackgroundThrottling(mainWindow.value);
   });
   const setFrameCaptureWebContentsBackgroundThrottling = Effect.fnUntraced(function* (
     wc: Electron.WebContents,
@@ -850,7 +851,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           current.unthrottledWebContentsIds,
         );
         if (remainingSessions.size === 0) {
-          yield* setFrameCaptureBackgroundThrottling(true).pipe(
+          yield* setFrameCaptureBackgroundThrottling().pipe(
             Effect.retry({ times: 2 }),
             Effect.catch((error) =>
               Effect.logWarning("Failed to restore preview frame capture throttling.", { error }),
@@ -1788,7 +1789,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         // Cleanup or lock acquisition can outlive the replacement window.
         if (window.isDestroyed()) return [undefined, sessions] as const;
         if (sessions.size > 0) {
-          yield* setWindowBackgroundThrottling(window, false);
+          yield* setWindowBackgroundThrottling(window);
         }
         yield* Ref.set(mainWindowRef, Option.some(window));
         currentMainWindow = window;
@@ -2858,12 +2859,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ] as const;
           }
           if (sessions.size === 0) {
-            yield* setFrameCaptureBackgroundThrottling(false);
+            yield* setFrameCaptureBackgroundThrottling();
           }
           yield* setFrameCaptureWebContentsBackgroundThrottling(wc, false).pipe(
             Effect.onError(() =>
               sessions.size === 0
-                ? setFrameCaptureBackgroundThrottling(true).pipe(Effect.ignore)
+                ? setFrameCaptureBackgroundThrottling().pipe(Effect.ignore)
                 : Effect.void,
             ),
           );

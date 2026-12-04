@@ -75,7 +75,10 @@ export function useChatGPTBrowserSessionActivity(
   lastWorkingAt: number;
   recoveryProblem: ChatGPTRecoveryProblem | null;
   /** Optional browser guest residency signal; null means unknown. */
-  resident?: boolean | null;
+  resident?: boolean | null | undefined;
+  hibernated?: boolean | undefined;
+  capacityActivity?: ChatGPTActivityState | undefined;
+  capacityObservedAt?: number | undefined;
 } {
   const threadRef = useMemo(
     () => chatGPTBrowserThreadRef(environmentId, sessionId),
@@ -87,7 +90,7 @@ export function useChatGPTBrowserSessionActivity(
   const tabId = preview.activeTabId;
   const runtimeTabId = tabId ? previewRuntimeTabId(threadRef, preview.serverEpoch, tabId) : null;
   const unloaded = useChatGPTGuestHibernation((state) =>
-    runtimeTabId ? selectChatGPTGuestHibernated(state, runtimeTabId) : false,
+    selectChatGPTGuestHibernated(state, runtimeTabId ?? JSON.stringify([environmentId, threadRef.threadId])),
   );
   const attached = useSyncExternalStore(
     subscribeHostedBrowserGuestPresence,
@@ -105,6 +108,12 @@ export function useChatGPTBrowserSessionActivity(
     loading,
   ] as const;
   const previousLifecycle = useRef(lifecycle);
+  // A probe that started before navigation/attachment changed cannot certify
+  // capacity for the new guest, even if its runtime tab ID is unchanged.
+  const capacityLifecycle = useRef({ key: "", epoch: 0 });
+  const lifecycleKey = JSON.stringify(lifecycle);
+  if (capacityLifecycle.current.key !== lifecycleKey)
+    capacityLifecycle.current = { key: lifecycleKey, epoch: capacityLifecycle.current.epoch + 1 };
   const [lastWorkingAt, setLastWorkingAt] = useLocalStorage(
     chatGPTBrowserLastWorkingKey(environmentId, sessionId),
     0,
@@ -123,7 +132,9 @@ export function useChatGPTBrowserSessionActivity(
     tabId: string | null;
     activity: ChatGPTActivityState;
     reason: string | null;
-  }>({ tabId: null, activity: "unknown", reason: null });
+    observedAt: number;
+    lifecycleEpoch: number;
+  }>({ tabId: null, activity: "unknown", reason: null, observedAt: 0, lifecycleEpoch: 0 });
 
   useEffect(() => {
     let disposed = false;
@@ -212,6 +223,7 @@ export function useChatGPTBrowserSessionActivity(
     };
 
     const inspect = async (source: "initial" | "push" | "heartbeat", probeStartedAt: number) => {
+      const lifecycleEpoch = capacityLifecycle.current.epoch;
       let navTag = "none";
       let healthTag = "not-probed";
       let next: ChatGPTActivityState = "unknown";
@@ -571,11 +583,7 @@ export function useChatGPTBrowserSessionActivity(
       }
       if (!hibernated) recordChatGPTProviderActivity(environmentId, sessionId, next, reason);
       previousState.current = next;
-      setResult((current) =>
-        current.tabId === runtimeTabId && current.activity === next && current.reason === reason
-          ? current
-          : { tabId: runtimeTabId, activity: next, reason },
-      );
+      setResult({ tabId: runtimeTabId, activity: next, reason, observedAt: probeStartedAt, lifecycleEpoch });
     };
     const scheduleInspect = (source: "initial" | "push" | "heartbeat" = "heartbeat") => {
       if (disposed) return;
@@ -732,7 +740,14 @@ export function useChatGPTBrowserSessionActivity(
     !snoozed && !notResident && result.tabId === runtimeTabId
       ? chatGPTRecoveryProblem(activity === "invalid" ? `invalid: ${reason ?? ""}` : activity)
       : null;
-  return { age, label, lastWorkingAt, recoveryProblem };
+  return {
+    age, label, lastWorkingAt, recoveryProblem,
+    resident: !notResident,
+    hibernated: unloaded,
+    capacityActivity: activity,
+    capacityObservedAt: result.tabId === runtimeTabId && result.lifecycleEpoch === capacityLifecycle.current.epoch
+      ? result.observedAt : 0,
+  };
 }
 
 /** Shared status glyph. Its containing button is also the drag handle. */

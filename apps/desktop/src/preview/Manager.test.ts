@@ -1446,7 +1446,7 @@ describe("PreviewManager", () => {
         expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
 
         yield* manager.stopRecording("tab_capture_throttling_2");
-        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [false]]);
         expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
       }),
     ),
@@ -1485,17 +1485,17 @@ describe("PreviewManager", () => {
           throw new Error("stop throttling update failed");
         });
         yield* manager.stopRecording("tab_capture_throttling_failure");
-        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [false], [true], [true]]);
+        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [false], [false], [false]]);
 
         yield* manager.startRecording("tab_capture_throttling_failure");
         yield* manager.stopRecording("tab_capture_throttling_failure");
         expect(setBackgroundThrottling.mock.calls).toEqual([
           [false],
           [false],
-          [true],
-          [true],
           [false],
-          [true],
+          [false],
+          [false],
+          [false],
         ]);
       }),
     ),
@@ -1604,7 +1604,7 @@ describe("PreviewManager", () => {
         expect(firstWindowThrottling).not.toHaveBeenCalled();
         expect(replacementWindowThrottling.mock.calls).toEqual([[false]]);
         yield* manager.stopRecording("tab_replaced_window_close");
-        expect(replacementWindowThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(replacementWindowThrottling.mock.calls).toEqual([[false], [false]]);
       }),
     ),
   );

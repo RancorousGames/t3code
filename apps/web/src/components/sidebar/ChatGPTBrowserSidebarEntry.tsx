@@ -1,4 +1,3 @@
-// @effect-diagnostics cryptoRandomUUID:off -- Ephemeral browser-window reporter ID for multi-window activity telemetry.
 import { acknowledgeChatGPTSessionAttention } from "../../chatGPTPersistentAttention";
 import { readChatGPTProviderActivity } from "../../chatGPTProviderActivity";
 import { useAtomValue } from "@effect/atom-react";
@@ -233,7 +232,8 @@ import { ChatGPTSessionIcon } from "./ChatGPTSessionIcon";
 import { ChatGPTAccountToggle, ChatGPTAccountBadge } from "./ChatGPTAccountToggle";
 import { chatGPTSessionProfileId } from "../../chatGPTAccountProfiles";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
-import { useChatGPTBrowserSessionActivity } from "./ChatGPTBrowserSessionActivity";
+import type { useChatGPTBrowserSessionActivity } from "./ChatGPTBrowserSessionActivity";
+import { useChatGPTActivities } from "./ChatGPTCapacityObserver";
 import {
   chatGPTActivityColorClass,
   chatGPTVerificationTitleColorClass,
@@ -363,38 +363,6 @@ function ChatGPTSessionDates({
       <div>Last Agent Reboot: {formatChatGPTSessionDateTime(timeline.lastRebootAt)}</div>
     </div>
   );
-}
-
-// Tracking stays mounted even when a project or the entire list is collapsed.
-function BrowserSessionActivityMonitor({
-  id,
-  environmentId,
-  snoozed,
-  selected,
-  onChange,
-}: {
-  id: string;
-  environmentId: NonNullable<ReturnType<typeof usePrimaryEnvironmentId>>;
-  snoozed: boolean;
-  selected: boolean;
-  onChange: (
-    id: string,
-    activity: ReturnType<typeof useChatGPTBrowserSessionActivity> | null,
-  ) => void;
-}) {
-  const activity = useChatGPTBrowserSessionActivity(environmentId, id, snoozed, selected);
-  useEffect(() => {
-    onChange(id, activity);
-  }, [
-    id,
-    onChange,
-    activity.age,
-    activity.label,
-    activity.lastWorkingAt,
-    activity.recoveryProblem,
-  ]);
-  useEffect(() => () => onChange(id, null), [id, onChange]);
-  return null;
 }
 
 function DroppableProjectHeader({ id, children }: { id: string; children: ReactNode }) {
@@ -746,7 +714,6 @@ export function ChatGPTBrowserSidebarEntry({
   const [clockNow, setClockNow] = useState(() => Date.now());
   const caffyOverview = useT3CaffyOverview();
   const [viewPolicyBusy, setViewPolicyBusy] = useState(false);
-  const [workingReporterId] = useState(() => crypto.randomUUID());
   const updateViewCaffyPolicy = async (input: {
     keepT3Busy?: boolean;
     maxWorking?: number;
@@ -1075,9 +1042,7 @@ export function ChatGPTBrowserSidebarEntry({
         ...recoveryPriorityOrder(recoveryQueue).filter((id) => !recoveryTargets.includes(id)),
       ]
     : [];
-  const [activities, setActivities] = useState<
-    Record<string, ReturnType<typeof useChatGPTBrowserSessionActivity>>
-  >({});
+  const activities = useChatGPTActivities(environmentId);
   // Only genuinely new, undisqualified blank chats get temporary priority.
   const freshPinnedIds = freshManualSessionIds(
     sessions,
@@ -1098,30 +1063,6 @@ export function ChatGPTBrowserSidebarEntry({
     id: string;
     previousId: string | null;
   } | null>(null);
-  // Presentation-only: unlike persistent Hidden, active-only hiding must not
-  // unload, stop monitoring or exclude the session from automation/keep-awake.
-  const recordActivity = useCallback(
-    (id: string, activity: ReturnType<typeof useChatGPTBrowserSessionActivity> | null) => {
-      setActivities((current) => {
-        const old = current[id];
-        if (!activity) {
-          if (!old) return current;
-          const updated = { ...current };
-          delete updated[id];
-          return updated;
-        }
-        if (
-          old?.age === activity.age &&
-          old.label === activity.label &&
-          old.lastWorkingAt === activity.lastWorkingAt &&
-          old.recoveryProblem === activity.recoveryProblem
-        )
-          return current;
-        return { ...current, [id]: activity };
-      });
-    },
-    [],
-  );
   const registeredProjects = useMemo(
     () =>
       projects
@@ -1431,36 +1372,16 @@ export function ChatGPTBrowserSidebarEntry({
   // never a second independent count (especially after webview resets).
   const [sharedCapacity, setSharedCapacity] = useState<{
     working: number;
+    chatGPTWorking: number | null;
     limit: number;
     unknown: number;
   } | null>(null);
-  const activeSessionCount = sharedCapacity?.unknown === 0 ? sharedCapacity.working : null;
-  // Report live sidebar activity to the canonical backend ledger.
-  const workingSessionIds = sessions
-    .filter((session) => activities[session.id]?.age === "working")
-    .map((session) => session.id);
-  const workingIdsKey = workingSessionIds.join(",");
-  const allSessionIdsKey = sessions.map((session) => session.id).join(",");
+  const activeSessionCount = sharedCapacity?.chatGPTWorking ?? null;
   useEffect(() => {
     const report = window.desktopBridge?.caffyControl;
     if (!report) return;
     let disposed = false;
-    let snapshotBusy = false;
     let capacityBusy = false;
-    const send = async () => {
-      if (disposed || snapshotBusy || !environmentId) return;
-      // Unloaded and reconnecting guests may have no local activity hook yet.
-      // Still publish every known green ID; T3's canonical roster contributes
-      // independent working observations and admission fails closed if missing.
-      snapshotBusy = true;
-      try {
-        await report({ action: "working_snapshot", workingSessionIds, workingReporterId });
-      } catch {
-        // Retry the next heartbeat.
-      } finally {
-        snapshotBusy = false;
-      }
-    };
     // Capacity reads may wait for native inventory; never stall the heartbeat.
     const readCapacity = async () => {
       if (disposed || capacityBusy || !environmentId) return;
@@ -1480,6 +1401,8 @@ export function ChatGPTBrowserSidebarEntry({
         ) {
           setSharedCapacity({
             working: answer.working,
+            chatGPTWorking: "chatGPTWorking" in answer && typeof answer.chatGPTWorking === "number"
+              ? answer.chatGPTWorking : null,
             limit: answer.limit,
             unknown: answer.unknown,
           });
@@ -1492,7 +1415,6 @@ export function ChatGPTBrowserSidebarEntry({
       }
     };
     const tick = () => {
-      void send();
       void readCapacity();
     };
     tick();
@@ -1501,17 +1423,11 @@ export function ChatGPTBrowserSidebarEntry({
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [
-    workingIdsKey,
-    workingReporterId,
-    allSessionIdsKey,
-    environmentId,
-    Object.keys(activities).length,
-  ]);
+  }, [environmentId]);
   // This is the T3 work-admission limit, distinct from the warm-webview ceiling.
   const workCapacity = sharedCapacity?.limit ?? caffyOverview?.maxWorking ?? null;
   const belowWorkCapacity =
-    workCapacity !== null && activeSessionCount !== null && activeSessionCount < workCapacity;
+    workCapacity !== null && sharedCapacity?.unknown === 0 && sharedCapacity.working < workCapacity;
   const snoozedSessions = visibleSessions.filter(isSnoozed);
   const showingHidden = showHidden && hiddenSessions.length > 0;
   // Like Hidden, the Snoozed view falls back to active sessions once it empties.
@@ -2852,12 +2768,12 @@ export function ChatGPTBrowserSidebarEntry({
               }`}
               aria-label={
                 workCapacity !== null
-                  ? `${activeSessionCount ?? "Unknown"} of ${workCapacity} active ChatGPT session capacity`
+                  ? `${activeSessionCount ?? "Unknown"} active ChatGPT sessions; shared limit ${workCapacity}`
                   : `${activeSessionCount ?? "Unknown"} active ChatGPT sessions`
               }
               title={
                 workCapacity !== null
-                  ? `${activeSessionCount ?? "?"}/${workCapacity} canonical T3 working sessions / automatic work limit (includes hidden workers). Manual Start now may exceed capacity.`
+                  ? `${activeSessionCount ?? "?"} active ChatGPT sessions; ${sharedCapacity?.unknown === 0 ? sharedCapacity.working : "?"}/${workCapacity} total T3 working sessions (including native providers). Manual Start now may exceed capacity.`
                   : "Canonical T3 working-session count unavailable; automatic admission is paused."
               }
             >
@@ -3321,25 +3237,8 @@ export function ChatGPTBrowserSidebarEntry({
               suspended={closingId === session.id || isSnoozed(session)}
             />
           )}
-          <BrowserSessionActivityMonitor
-            id={session.id}
-            environmentId={environmentId}
-            snoozed={isSnoozed(session)}
-            selected={activeSessionId === session.id}
-            onChange={recordActivity}
-          />
         </Fragment>
       ))}
-      {hiddenSessions.map((session) => (
-        <BrowserSessionActivityMonitor
-          key={`hidden-activity:${session.id}`}
-          id={session.id}
-          environmentId={environmentId}
-          snoozed={isSnoozed(session)}
-          selected={activeSessionId === session.id}
-          onChange={recordActivity}
-        />
-      ))}{" "}
       {!sectionCollapsed && (
         <DndContext
           sensors={sensors}
