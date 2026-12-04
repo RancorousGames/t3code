@@ -4224,6 +4224,15 @@
       "note": "src/TermModal.tsx:78 (jsx-expression)"
     },
     {
+      "id": "ui.72adfee5fbe648",
+      "source": "Possible character identifiers from text IDs. Select only speakers you recognize; explicit speakers take priority.",
+      "ai": "",
+      "final": "",
+      "status": "pending",
+      "sourceFile": "src/ImportWizard.tsx",
+      "note": "src/ImportWizard.tsx:500 (jsx-text)"
+    },
+    {
       "id": "ui.d8b0150051006c",
       "source": "Preparing batch…",
       "ai": "",

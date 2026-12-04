@@ -352,7 +352,7 @@ export function parsePoTable(text: string): Table {
 
 // A quoted or bare key, then ":" or "=", then a quoted string on the same line.
 const JS_PAIR =
-  /(?:(["'`])((?:\\.|(?!\1).)+?)\1|([A-Za-z_$][\w.$-]*))\s*[:=]\s*(["'`])((?:\\.|(?!\4)[^\\])*)\4/g;
+  /(?:(["'`])((?:\\.|(?!\1).)+?)\1|([A-Za-z_$][\w.$-]*(?:\[\d+\][\w.$-]*)*))\s*[:=]\s*(["'`])((?:\\.|(?!\4)[^\\])*)\4/g;
 const jsUnescape = (value: string) =>
   value.replace(/\\(.)/g, (_, c: string) => (c === "n" ? "\n" : c === "t" ? "\t" : c));
 export const jsEscape = (value: string, quote: string) =>

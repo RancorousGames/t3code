@@ -7,6 +7,7 @@ import {
 } from "./importers.ts";
 import type { MoriCharacter, MoriProject, MoriRow } from "./model.ts";
 import type { CharacterTemplate } from "./templates.ts";
+import { inferredSpeaker } from "./character-detection.ts";
 
 // Turns staged sources into project lines. Pure so the rules can be tested without the UI.
 
@@ -17,6 +18,8 @@ export interface Mapping {
   tr: string;
   spk: string;
   note: string;
+  /** Explicitly selected ID-based speaker hints, used only when the speaker column is empty. */
+  speakerIdentifiers?: string[];
 }
 
 export const EMPTY_MAPPING: Mapping = { id: "", src: "", tr: "", spk: "", note: "" };
@@ -42,7 +45,8 @@ export type Originals = Record<string, string>;
 /** Sources with the same headers share a schema, and each schema gets its own mapping. */
 export const signatureOf = (headers: string[]) => headers.join("\u001f");
 
-const ROLE_PATTERNS: Record<keyof Mapping, RegExp[]> = {
+export type ColumnRole = Exclude<keyof Mapping, "speakerIdentifiers">;
+const ROLE_PATTERNS: Record<ColumnRole, RegExp[]> = {
   // Earlier patterns win.
   tr: [
     /^(japanese|ja|jp|jpn|ja[-_ ]?jp|translation|text[ _-]?ja|msgstr|日本語|和訳)$/i,
@@ -86,12 +90,12 @@ export function guessMapping(headers: string[], rows: string[][] = []): Mapping 
     return !sample.length || (filled.length > 0 && new Set(filled).size / filled.length > 0.9);
   };
   const mostlyJapanese = (header: string) => share(header, hasJapanese) > 0.3;
-  const take = (role: keyof Mapping, header: string | undefined) => {
+  const take = (role: ColumnRole, header: string | undefined) => {
     if (!header) return;
     mapping[role] = header;
     taken.add(header);
   };
-  const pick = (role: keyof Mapping, ok: (header: string) => boolean = () => true) => {
+  const pick = (role: ColumnRole, ok: (header: string) => boolean = () => true) => {
     for (const pattern of ROLE_PATTERNS[role]) {
       const header = headers.find((h) => !taken.has(h) && pattern.test(h.trim()) && ok(h));
       if (header) return take(role, header);
@@ -285,7 +289,9 @@ export function planImport({
 
       const existingText = trColumn >= 0 ? (cells[trColumn] ?? "") : "";
       const note = noteColumn >= 0 ? (cells[noteColumn] ?? "").trim() : "";
-      const speaker = spkColumn >= 0 ? (cells[spkColumn] ?? "") : "";
+      const speaker =
+        (spkColumn >= 0 ? (cells[spkColumn] ?? "").trim() : "") ||
+        inferredSpeaker(idColumn >= 0 ? (cells[idColumn] ?? "") : "", mapping.speakerIdentifiers);
       rows.push({
         id,
         source: text,
@@ -383,7 +389,9 @@ export function processedPreview(source: StagedTable, mapping: Mapping, limit = 
   };
   return source.rows.slice(0, limit).map((cells, index) => ({
     id: at(mapping.id, cells) || `${labelOf(source)}:${positionOf(source.locs[index], index)}`,
-    speaker: at(mapping.spk, cells),
+    speaker:
+      at(mapping.spk, cells).trim() ||
+      inferredSpeaker(at(mapping.id, cells), mapping.speakerIdentifiers),
     source: at(mapping.src, cells),
     existing: at(mapping.tr, cells),
   }));
