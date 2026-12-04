@@ -7,6 +7,7 @@ import {
   parseBatchReply,
   withAIDraft,
 } from "./ai-batch.ts";
+import { checkAIDraft } from "./insights.ts";
 import type { MoriProject } from "./model.ts";
 
 const project = (): MoriProject => ({
@@ -131,4 +132,32 @@ test("interrupted batch replay saves remaining drafts without replacing concurre
     /source line changed/,
   );
   assert.equal(current.rows[1]?.ai, undefined);
+});
+
+test("localization sample keeps reviewed strings and exposes conflicting AI wording", () => {
+  const sample = project();
+  const line = {
+    ...sample.rows[0]!,
+    legacy: "組合へようこそ、{PLAYER}。",
+  };
+  const reviewed = { ...line, id: "reviewed", final: line.legacy, isLocked: true };
+  const lockedEmpty = { ...line, id: "empty", isLocked: true };
+  sample.rows = [line, reviewed, lockedEmpty];
+  const prompt = batchTranslationPrompt(sample, nextDraftCandidates(sample));
+  assert.ok(prompt.includes("Casual Japanese."));
+  assert.ok(prompt.includes(line.legacy));
+  assert.ok(prompt.includes(sample.glossary[0]!.jp));
+  assert.ok(prompt.includes("takes precedence over developerJapanese"));
+  assert.strictEqual(withAIDraft(reviewed, "replacement"), reviewed);
+  assert.strictEqual(withAIDraft(lockedEmpty, "replacement"), lockedEmpty);
+  const draft = withAIDraft(line, line.legacy, 99);
+  assert.deepEqual(
+    checkAIDraft(draft, sample.glossary).map((w) => w.kind),
+    ["glossary"],
+  );
+  assert.deepEqual(
+    checkAIDraft(withAIDraft(line, "ギルドへようこそ、{PLAYER}。"), sample.glossary),
+    [],
+  );
+  assert.equal(draft.final, "");
 });

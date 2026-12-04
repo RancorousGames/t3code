@@ -41,10 +41,10 @@ export function batchTranslationPrompt(project: MoriProject, rows: MoriRow[]): s
     "Translate these game localization lines from English to Japanese. You are an assistant to a human game translator.",
     "Preserve all tokens/placeholders, line breaks and game-specific markup.",
     project.characters.length
-      ? "Use any provided character voice, personality, tone and register."
+      ? "Use any provided character voice, personality, tone and register, rather than copying the developer draft's voice."
       : "",
     project.glossary.length
-      ? "When a line uses a game term below, use its Japanese exactly, even when the English is plural."
+      ? "When a line uses a game term below, use its Japanese exactly, even when the English is plural. The canonical glossary takes precedence over developerJapanese."
       : "",
     "Do not overwrite or modify existing curated text. Return proposals only.",
     "Output STRICT JSON and no prose or markdown, matching:",

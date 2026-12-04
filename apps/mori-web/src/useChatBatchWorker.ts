@@ -233,6 +233,7 @@ export function useChatBatchWorker(input: {
     }
     const guest = guestRef.current;
     const sessionId = activeId;
+    const projectId = projectRef.current.id;
     setSending(true);
     let prepared: PendingJob | null = null;
     try {
@@ -249,6 +250,8 @@ export function useChatBatchWorker(input: {
       if (expected === null && !isChatGPTHomeUrl(current.url)) {
         throw Error("Open a ChatGPT conversation before starting this batch.");
       }
+      if (projectRef.current.id !== projectId)
+        throw Error("The project changed before batch dispatch.");
       const request = makeChatBatch(
         projectRef.current,
         prefs,

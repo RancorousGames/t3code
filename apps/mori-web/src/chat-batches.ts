@@ -127,11 +127,18 @@ export function makeChatBatch(
   requestId: string,
   previouslySent: InstructionSnapshot | null = null,
 ): ChatBatchRequest {
-  if (!rows.length || rows.length > AI_BATCH_LIMIT || rows.some((row) => !canDraft(row))) {
+  // Re-read the selected rows from the current project after asynchronous page inspection.
+  const currentRows = rows.map((row) => project.rows.find((current) => current.id === row.id));
+  if (
+    !rows.length ||
+    rows.length > AI_BATCH_LIMIT ||
+    currentRows.some((row) => !row || !canDraft(row) || row.ai?.trim())
+  ) {
     throw Error(`Choose 1–${AI_BATCH_LIMIT} unlocked, untranslated English lines.`);
   }
   if (new Set(rows.map((row) => row.id)).size !== rows.length)
     throw Error("Batch IDs must be unique.");
+  rows = currentRows.filter((row): row is MoriRow => row !== undefined);
   const reference = projectForTranslation(project, prefs);
   const files: ChatBatchFile[] = [
     { name: "INSTRUCTIONS.md", content: instructions.trim() },
@@ -190,6 +197,7 @@ export function makeChatBatch(
           `<<<BEGIN FILE: PROJECT_CONTEXT.md>>>\n${projectContext}\n<<<END FILE: PROJECT_CONTEXT.md>>>`,
         ]
       : []),
+    "Use only the character and glossary references in this batch, not references from earlier batches. If a reference file is absent, no such reference applies to this batch.",
     ...inline.map(
       (file) => `<<<BEGIN FILE: ${file.name}>>>\n${file.content}\n<<<END FILE: ${file.name}>>>`,
     ),

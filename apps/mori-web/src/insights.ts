@@ -108,6 +108,11 @@ export function checkRow(row: MoriRow, glossary: MoriGlossaryEntry[]): RowWarnin
   return warnings;
 }
 
+/** Check a proposal separately from the human's curated translation. */
+export function checkAIDraft(row: MoriRow, glossary: MoriGlossaryEntry[]): RowWarning[] {
+  return row.ai?.trim() ? checkRow({ ...row, final: row.ai, isLocked: false }, glossary) : [];
+}
+
 export const findDuplicates = (rows: MoriRow[], row: MoriRow): MoriRow[] => {
   const source = row.source.trim();
   return rows.filter((other) => other.id !== row.id && other.source.trim() === source);
